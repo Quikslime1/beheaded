@@ -1,0 +1,27 @@
+{
+	"schemaVersion": 1,
+	"id": "beheaded",
+	"version": "${version}",
+	"name": "Beheaded",
+	"description": "Serverseitige Fabric-Mod für Spielerköpfe.",
+	"authors": [
+		"quisklime"
+	],
+	"license": "CC0-1.0",
+	"icon": "assets/beheaded/icon.png",
+	"environment": "server",
+	"entrypoints": {
+		"main": [
+			"quikslime.beheaded.Beheaded"
+		]
+	},
+	"mixins": [
+		"beheaded.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
