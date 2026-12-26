@@ -2,7 +2,9 @@
 	"required": true,
 	"package": "quikslime.beheaded.mixin",
 	"compatibilityLevel": "JAVA_25",
-	"mixins": [],
+	"mixins": [
+		"AbstractContainerMenuMixin"
+	],
 	"injectors": {
 		"defaultRequire": 1
 	},

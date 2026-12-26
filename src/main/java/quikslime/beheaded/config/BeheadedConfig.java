@@ -33,7 +33,9 @@ public final class BeheadedConfig {
 	private static final String DROP_MODE_KEY = "drop_mode";
 	private static final String ALLOWED_ITEMS_KEY = "allowed_items";
 	private static final String KILL_WINDOW_SECONDS_KEY = "kill_window_seconds";
+	private static final String ENDERCHEST_LOCK_KEY = "enderchest_lock";
 	private static final int DEFAULT_KILL_WINDOW_SECONDS = 3;
+	private static final boolean DEFAULT_ENDERCHEST_LOCK = true;
 	private static final long TICKS_PER_SECOND = 20L;
 	private static final long DEFAULT_KILL_WINDOW_TICKS = DEFAULT_KILL_WINDOW_SECONDS * TICKS_PER_SECOND;
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -52,6 +54,7 @@ public final class BeheadedConfig {
 	private static volatile DropMode dropMode = DropMode.EVERY_KILL;
 	private static volatile ItemFilter itemFilter = ItemFilter.ALL;
 	private static volatile long killWindowTicks = DEFAULT_KILL_WINDOW_TICKS;
+	private static volatile boolean enderChestLock = DEFAULT_ENDERCHEST_LOCK;
 
 	private BeheadedConfig() {
 	}
@@ -60,6 +63,7 @@ public final class BeheadedConfig {
 		dropMode = DropMode.EVERY_KILL;
 		itemFilter = ItemFilter.ALL;
 		killWindowTicks = DEFAULT_KILL_WINDOW_TICKS;
+		enderChestLock = DEFAULT_ENDERCHEST_LOCK;
 
 		Path path = FabricLoader.getInstance().getConfigDir().resolve(CONFIG_FILE_NAME);
 
@@ -71,8 +75,8 @@ public final class BeheadedConfig {
 		try {
 			JsonElement parsed = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8));
 			if (!parsed.isJsonObject()) {
-				Beheaded.LOGGER.warn("Config {} must contain a JSON object; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={})",
-						path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS);
+				Beheaded.LOGGER.warn("Config {} must contain a JSON object; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={}, enderchest_lock={})",
+						path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK);
 				return;
 			}
 
@@ -80,17 +84,18 @@ public final class BeheadedConfig {
 			parseDropMode(root, path);
 			parseAllowedItems(root, path);
 			parseKillWindow(root, path);
+			parseEnderChestLock(root, path);
 
 			if (itemFilter.allowAll()) {
-				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}', allowed_items=[] (all items) and kill_window_seconds={}",
-						path, dropMode.configValue(), killWindowTicks / TICKS_PER_SECOND);
+				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}', allowed_items=[] (all items), kill_window_seconds={} and enderchest_lock={}",
+						path, dropMode.configValue(), killWindowTicks / TICKS_PER_SECOND, enderChestLock);
 			} else {
-				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}', {} allowed item(s) and kill_window_seconds={}",
-						path, dropMode.configValue(), itemFilter.allowed().size(), killWindowTicks / TICKS_PER_SECOND);
+				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}', {} allowed item(s), kill_window_seconds={} and enderchest_lock={}",
+						path, dropMode.configValue(), itemFilter.allowed().size(), killWindowTicks / TICKS_PER_SECOND, enderChestLock);
 			}
 		} catch (IOException | JsonParseException e) {
-			Beheaded.LOGGER.error("Failed to read config {}; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={})",
-					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, e);
+			Beheaded.LOGGER.error("Failed to read config {}; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={}, enderchest_lock={})",
+					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK, e);
 		}
 	}
 
@@ -200,6 +205,22 @@ public final class BeheadedConfig {
 		}
 	}
 
+	private static void parseEnderChestLock(JsonObject root, Path path) {
+		JsonElement lockElement = root.get(ENDERCHEST_LOCK_KEY);
+		if (lockElement == null) {
+			Beheaded.LOGGER.warn("Missing '{}' in {}; using {}", ENDERCHEST_LOCK_KEY, path, DEFAULT_ENDERCHEST_LOCK);
+			return;
+		}
+
+		if (!lockElement.isJsonPrimitive() || !lockElement.getAsJsonPrimitive().isBoolean()) {
+			Beheaded.LOGGER.warn("Invalid '{}' in {}: expected true or false; using {}",
+					ENDERCHEST_LOCK_KEY, path, DEFAULT_ENDERCHEST_LOCK);
+			return;
+		}
+
+		enderChestLock = lockElement.getAsBoolean();
+	}
+
 	public static DropMode dropMode() {
 		return dropMode;
 	}
@@ -212,11 +233,16 @@ public final class BeheadedConfig {
 		return killWindowTicks;
 	}
 
+	public static boolean isEnderChestLockEnabled() {
+		return enderChestLock;
+	}
+
 	private static void writeDefault(Path path) {
 		JsonObject root = new JsonObject();
 		root.addProperty(DROP_MODE_KEY, DropMode.EVERY_KILL.configValue());
 		root.add(ALLOWED_ITEMS_KEY, new JsonArray());
 		root.addProperty(KILL_WINDOW_SECONDS_KEY, DEFAULT_KILL_WINDOW_SECONDS);
+		root.addProperty(ENDERCHEST_LOCK_KEY, DEFAULT_ENDERCHEST_LOCK);
 
 		try {
 			Path parent = path.getParent();
@@ -224,11 +250,11 @@ public final class BeheadedConfig {
 				Files.createDirectories(parent);
 			}
 			Files.writeString(path, GSON.toJson(root) + System.lineSeparator(), StandardCharsets.UTF_8);
-			Beheaded.LOGGER.info("Created default config {} with drop_mode '{}', allowed_items=[] and kill_window_seconds={}",
-					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS);
+			Beheaded.LOGGER.info("Created default config {} with drop_mode '{}', allowed_items=[], kill_window_seconds={} and enderchest_lock={}",
+					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK);
 		} catch (IOException e) {
-			Beheaded.LOGGER.error("Failed to write default config {}; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={})",
-					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, e);
+			Beheaded.LOGGER.error("Failed to write default config {}; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={}, enderchest_lock={})",
+					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK, e);
 		}
 	}
 }
