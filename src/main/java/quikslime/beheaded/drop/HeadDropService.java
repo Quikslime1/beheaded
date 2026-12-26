@@ -39,8 +39,16 @@ public final class HeadDropService {
 		}
 
 		ServerLevel level = victim.level();
-		HeadDropData data = level.getServer().getDataStorage().computeIfAbsent(HeadDropData.TYPE);
 		KillContext context = KillContext.fromDeath(victim, killer, source);
+		if (!BeheadedConfig.isItemAllowed(context.weapon())) {
+			Beheaded.LOGGER.debug("Skipping mod head: item '{}' is not in allowed_items (victim={}, killer={})",
+					context.weapon().isEmpty() ? "none" : context.weapon().getItem(),
+					context.victimName(),
+					context.killerName());
+			return;
+		}
+
+		HeadDropData data = level.getServer().getDataStorage().computeIfAbsent(HeadDropData.TYPE);
 		DropMode mode = BeheadedConfig.dropMode();
 
 		boolean allowed = switch (mode) {
