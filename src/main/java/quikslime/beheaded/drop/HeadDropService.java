@@ -26,20 +26,29 @@ public final class HeadDropService {
 	}
 
 	private static void onAfterDeath(LivingEntity entity, DamageSource source) {
-		if (!(entity instanceof ServerPlayer victim) || victim.isSpectator()) {
+		if (!(entity instanceof ServerPlayer victim)) {
 			return;
 		}
 
-		Entity attacker = source.getEntity();
-		if (!(attacker instanceof ServerPlayer killer)) {
+		long now = victim.level().getServer().overworld().getGameTime();
+		RecentHitTracker.RecentHit recentHit = RecentHitTracker.consume(victim.getUUID(), now);
+		if (victim.isSpectator()) {
 			return;
 		}
-		if (killer.getUUID().equals(victim.getUUID())) {
+
+		KillContext context;
+		Entity attacker = source.getEntity();
+		if (attacker instanceof ServerPlayer killer && !killer.getUUID().equals(victim.getUUID())) {
+			context = KillContext.fromDeath(victim, killer, source);
+		} else if (recentHit != null) {
+			context = KillContext.fromRecentHit(victim, recentHit, source);
+			Beheaded.LOGGER.debug("Attributing death to recent hit: victim={}, killer={}, damageType={}",
+					context.victimName(), context.killerName(), context.damageType());
+		} else {
 			return;
 		}
 
 		ServerLevel level = victim.level();
-		KillContext context = KillContext.fromDeath(victim, killer, source);
 		if (!BeheadedConfig.isItemAllowed(context.weapon())) {
 			Beheaded.LOGGER.debug("Skipping mod head: item '{}' is not in allowed_items (victim={}, killer={})",
 					context.weapon().isEmpty() ? "none" : context.weapon().getItem(),

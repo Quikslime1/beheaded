@@ -30,8 +30,16 @@ public record KillContext(
 		boolean direct) {
 
 	public static KillContext fromDeath(ServerPlayer victim, ServerPlayer killer, DamageSource source) {
+		return create(victim, killer.getUUID(), killer.getGameProfile().name(), source.getWeaponItem(), source);
+	}
+
+	public static KillContext fromRecentHit(ServerPlayer victim, RecentHitTracker.RecentHit hit, DamageSource source) {
+		return create(victim, hit.killerId(), hit.killerName(), hit.weapon(), source);
+	}
+
+	private static KillContext create(ServerPlayer victim, UUID killerId, String killerName,
+			@Nullable ItemStack sourceWeapon, DamageSource source) {
 		GameProfile victimGameProfile = victim.getGameProfile();
-		ItemStack sourceWeapon = source.getWeaponItem();
 		ItemStack weapon = sourceWeapon == null || sourceWeapon.isEmpty() ? ItemStack.EMPTY : sourceWeapon.copy();
 
 		Entity directEntity = source.getDirectEntity();
@@ -49,8 +57,8 @@ public record KillContext(
 				victim.getUUID(),
 				victimGameProfile.name(),
 				ResolvableProfile.createResolved(victimGameProfile),
-				killer.getUUID(),
-				killer.getGameProfile().name(),
+				killerId,
+				killerName,
 				weapon,
 				victim.level().dimension(),
 				victim.level().getGameTime(),

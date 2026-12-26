@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 
 import quikslime.beheaded.config.BeheadedConfig;
 import quikslime.beheaded.drop.HeadDropService;
+import quikslime.beheaded.drop.RecentHitTracker;
 
 public class Beheaded implements ModInitializer {
 	public static final String MOD_ID = "beheaded";
@@ -26,6 +27,7 @@ public class Beheaded implements ModInitializer {
 
 		BeheadedConfig.load();
 		HeadDropService.register();
+		RecentHitTracker.register();
 
 		LOGGER.info("Beheaded initialized");
 	}

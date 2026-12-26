@@ -1,6 +1,7 @@
 package quikslime.beheaded.config;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,6 +32,10 @@ public final class BeheadedConfig {
 	private static final String CONFIG_FILE_NAME = Beheaded.MOD_ID + ".json";
 	private static final String DROP_MODE_KEY = "drop_mode";
 	private static final String ALLOWED_ITEMS_KEY = "allowed_items";
+	private static final String KILL_WINDOW_SECONDS_KEY = "kill_window_seconds";
+	private static final int DEFAULT_KILL_WINDOW_SECONDS = 3;
+	private static final long TICKS_PER_SECOND = 20L;
+	private static final long DEFAULT_KILL_WINDOW_TICKS = DEFAULT_KILL_WINDOW_SECONDS * TICKS_PER_SECOND;
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final String VALID_DROP_MODES = Arrays.stream(DropMode.values())
 			.map(DropMode::configValue)
@@ -46,6 +51,7 @@ public final class BeheadedConfig {
 
 	private static volatile DropMode dropMode = DropMode.EVERY_KILL;
 	private static volatile ItemFilter itemFilter = ItemFilter.ALL;
+	private static volatile long killWindowTicks = DEFAULT_KILL_WINDOW_TICKS;
 
 	private BeheadedConfig() {
 	}
@@ -53,6 +59,7 @@ public final class BeheadedConfig {
 	public static void load() {
 		dropMode = DropMode.EVERY_KILL;
 		itemFilter = ItemFilter.ALL;
+		killWindowTicks = DEFAULT_KILL_WINDOW_TICKS;
 
 		Path path = FabricLoader.getInstance().getConfigDir().resolve(CONFIG_FILE_NAME);
 
@@ -64,25 +71,26 @@ public final class BeheadedConfig {
 		try {
 			JsonElement parsed = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8));
 			if (!parsed.isJsonObject()) {
-				Beheaded.LOGGER.warn("Config {} must contain a JSON object; using drop_mode '{}' and allowed_items=[]",
-						path, DropMode.EVERY_KILL.configValue());
+				Beheaded.LOGGER.warn("Config {} must contain a JSON object; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={})",
+						path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS);
 				return;
 			}
 
 			JsonObject root = parsed.getAsJsonObject();
 			parseDropMode(root, path);
 			parseAllowedItems(root, path);
+			parseKillWindow(root, path);
 
 			if (itemFilter.allowAll()) {
-				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}' and allowed_items=[] (all items)",
-						path, dropMode.configValue());
+				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}', allowed_items=[] (all items) and kill_window_seconds={}",
+						path, dropMode.configValue(), killWindowTicks / TICKS_PER_SECOND);
 			} else {
-				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}' and {} allowed item(s)",
-						path, dropMode.configValue(), itemFilter.allowed().size());
+				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}', {} allowed item(s) and kill_window_seconds={}",
+						path, dropMode.configValue(), itemFilter.allowed().size(), killWindowTicks / TICKS_PER_SECOND);
 			}
 		} catch (IOException | JsonParseException e) {
-			Beheaded.LOGGER.error("Failed to read config {}; using drop_mode '{}' and allowed_items=[]",
-					path, DropMode.EVERY_KILL.configValue(), e);
+			Beheaded.LOGGER.error("Failed to read config {}; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={})",
+					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, e);
 		}
 	}
 
@@ -163,6 +171,35 @@ public final class BeheadedConfig {
 		}
 	}
 
+	private static void parseKillWindow(JsonObject root, Path path) {
+		JsonElement windowElement = root.get(KILL_WINDOW_SECONDS_KEY);
+		if (windowElement == null) {
+			Beheaded.LOGGER.warn("Missing '{}' in {}; using {} seconds (0 disables the window)",
+					KILL_WINDOW_SECONDS_KEY, path, DEFAULT_KILL_WINDOW_SECONDS);
+			return;
+		}
+
+		if (!windowElement.isJsonPrimitive() || !windowElement.getAsJsonPrimitive().isNumber()) {
+			Beheaded.LOGGER.warn("Invalid '{}' in {}: expected a non-negative whole number of seconds; using {} (0 disables the window)",
+					KILL_WINDOW_SECONDS_KEY, path, DEFAULT_KILL_WINDOW_SECONDS);
+			return;
+		}
+
+		try {
+			BigDecimal secondsValue = windowElement.getAsBigDecimal();
+			long seconds = secondsValue.longValueExact();
+			if (seconds < 0L) {
+				Beheaded.LOGGER.warn("Invalid '{}' '{}' in {}: expected a non-negative whole number of seconds; using {} (0 disables the window)",
+						KILL_WINDOW_SECONDS_KEY, windowElement, path, DEFAULT_KILL_WINDOW_SECONDS);
+				return;
+			}
+			killWindowTicks = Math.multiplyExact(seconds, TICKS_PER_SECOND);
+		} catch (ArithmeticException | NumberFormatException e) {
+			Beheaded.LOGGER.warn("Invalid '{}' '{}' in {}: expected a non-negative whole number of seconds; using {} (0 disables the window)",
+					KILL_WINDOW_SECONDS_KEY, windowElement, path, DEFAULT_KILL_WINDOW_SECONDS);
+		}
+	}
+
 	public static DropMode dropMode() {
 		return dropMode;
 	}
@@ -171,10 +208,15 @@ public final class BeheadedConfig {
 		return itemFilter.allows(stack);
 	}
 
+	public static long killWindowTicks() {
+		return killWindowTicks;
+	}
+
 	private static void writeDefault(Path path) {
 		JsonObject root = new JsonObject();
 		root.addProperty(DROP_MODE_KEY, DropMode.EVERY_KILL.configValue());
 		root.add(ALLOWED_ITEMS_KEY, new JsonArray());
+		root.addProperty(KILL_WINDOW_SECONDS_KEY, DEFAULT_KILL_WINDOW_SECONDS);
 
 		try {
 			Path parent = path.getParent();
@@ -182,11 +224,11 @@ public final class BeheadedConfig {
 				Files.createDirectories(parent);
 			}
 			Files.writeString(path, GSON.toJson(root) + System.lineSeparator(), StandardCharsets.UTF_8);
-			Beheaded.LOGGER.info("Created default config {} with drop_mode '{}' and allowed_items=[]",
-					path, DropMode.EVERY_KILL.configValue());
+			Beheaded.LOGGER.info("Created default config {} with drop_mode '{}', allowed_items=[] and kill_window_seconds={}",
+					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS);
 		} catch (IOException e) {
-			Beheaded.LOGGER.error("Failed to write default config {}; using drop_mode '{}' and allowed_items=[]",
-					path, DropMode.EVERY_KILL.configValue(), e);
+			Beheaded.LOGGER.error("Failed to write default config {}; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={})",
+					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, e);
 		}
 	}
 }
