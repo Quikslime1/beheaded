@@ -3,7 +3,10 @@
 	"package": "quikslime.beheaded.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
-		"AbstractContainerMenuMixin"
+		"AbstractContainerMenuMixin",
+		"BlockEntitySetChangedMixin",
+		"LivingEntityMarkerMixin",
+		"ShulkerMarkerMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -34,8 +34,10 @@ public final class BeheadedConfig {
 	private static final String ALLOWED_ITEMS_KEY = "allowed_items";
 	private static final String KILL_WINDOW_SECONDS_KEY = "kill_window_seconds";
 	private static final String ENDERCHEST_LOCK_KEY = "enderchest_lock";
+	private static final String GLOWING_CONTAINERS_KEY = "glowing_containers";
 	private static final int DEFAULT_KILL_WINDOW_SECONDS = 3;
 	private static final boolean DEFAULT_ENDERCHEST_LOCK = true;
+	private static final boolean DEFAULT_GLOWING_CONTAINERS = true;
 	private static final long TICKS_PER_SECOND = 20L;
 	private static final long DEFAULT_KILL_WINDOW_TICKS = DEFAULT_KILL_WINDOW_SECONDS * TICKS_PER_SECOND;
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -55,6 +57,7 @@ public final class BeheadedConfig {
 	private static volatile ItemFilter itemFilter = ItemFilter.ALL;
 	private static volatile long killWindowTicks = DEFAULT_KILL_WINDOW_TICKS;
 	private static volatile boolean enderChestLock = DEFAULT_ENDERCHEST_LOCK;
+	private static volatile boolean glowingContainers = DEFAULT_GLOWING_CONTAINERS;
 
 	private BeheadedConfig() {
 	}
@@ -64,6 +67,7 @@ public final class BeheadedConfig {
 		itemFilter = ItemFilter.ALL;
 		killWindowTicks = DEFAULT_KILL_WINDOW_TICKS;
 		enderChestLock = DEFAULT_ENDERCHEST_LOCK;
+		glowingContainers = DEFAULT_GLOWING_CONTAINERS;
 
 		Path path = FabricLoader.getInstance().getConfigDir().resolve(CONFIG_FILE_NAME);
 
@@ -75,8 +79,9 @@ public final class BeheadedConfig {
 		try {
 			JsonElement parsed = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8));
 			if (!parsed.isJsonObject()) {
-				Beheaded.LOGGER.warn("Config {} must contain a JSON object; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={}, enderchest_lock={})",
-						path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK);
+				Beheaded.LOGGER.warn("Config {} must contain a JSON object; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={}, enderchest_lock={}, glowing_containers={})",
+						path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK,
+						DEFAULT_GLOWING_CONTAINERS);
 				return;
 			}
 
@@ -85,17 +90,20 @@ public final class BeheadedConfig {
 			parseAllowedItems(root, path);
 			parseKillWindow(root, path);
 			parseEnderChestLock(root, path);
+			parseGlowingContainers(root, path);
 
 			if (itemFilter.allowAll()) {
-				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}', allowed_items=[] (all items), kill_window_seconds={} and enderchest_lock={}",
-						path, dropMode.configValue(), killWindowTicks / TICKS_PER_SECOND, enderChestLock);
+				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}', allowed_items=[] (all items), kill_window_seconds={}, enderchest_lock={} and glowing_containers={}",
+						path, dropMode.configValue(), killWindowTicks / TICKS_PER_SECOND, enderChestLock, glowingContainers);
 			} else {
-				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}', {} allowed item(s), kill_window_seconds={} and enderchest_lock={}",
-						path, dropMode.configValue(), itemFilter.allowed().size(), killWindowTicks / TICKS_PER_SECOND, enderChestLock);
+				Beheaded.LOGGER.info("Loaded config {} with drop_mode '{}', {} allowed item(s), kill_window_seconds={}, enderchest_lock={} and glowing_containers={}",
+						path, dropMode.configValue(), itemFilter.allowed().size(), killWindowTicks / TICKS_PER_SECOND,
+						enderChestLock, glowingContainers);
 			}
 		} catch (IOException | JsonParseException e) {
-			Beheaded.LOGGER.error("Failed to read config {}; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={}, enderchest_lock={})",
-					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK, e);
+			Beheaded.LOGGER.error("Failed to read config {}; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={}, enderchest_lock={}, glowing_containers={})",
+					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK,
+					DEFAULT_GLOWING_CONTAINERS, e);
 		}
 	}
 
@@ -221,6 +229,23 @@ public final class BeheadedConfig {
 		enderChestLock = lockElement.getAsBoolean();
 	}
 
+	private static void parseGlowingContainers(JsonObject root, Path path) {
+		JsonElement glowElement = root.get(GLOWING_CONTAINERS_KEY);
+		if (glowElement == null) {
+			Beheaded.LOGGER.warn("Missing '{}' in {}; using {}",
+					GLOWING_CONTAINERS_KEY, path, DEFAULT_GLOWING_CONTAINERS);
+			return;
+		}
+
+		if (!glowElement.isJsonPrimitive() || !glowElement.getAsJsonPrimitive().isBoolean()) {
+			Beheaded.LOGGER.warn("Invalid '{}' in {}: expected true or false; using {}",
+					GLOWING_CONTAINERS_KEY, path, DEFAULT_GLOWING_CONTAINERS);
+			return;
+		}
+
+		glowingContainers = glowElement.getAsBoolean();
+	}
+
 	public static DropMode dropMode() {
 		return dropMode;
 	}
@@ -237,12 +262,17 @@ public final class BeheadedConfig {
 		return enderChestLock;
 	}
 
+	public static boolean isGlowingContainersEnabled() {
+		return glowingContainers;
+	}
+
 	private static void writeDefault(Path path) {
 		JsonObject root = new JsonObject();
 		root.addProperty(DROP_MODE_KEY, DropMode.EVERY_KILL.configValue());
 		root.add(ALLOWED_ITEMS_KEY, new JsonArray());
 		root.addProperty(KILL_WINDOW_SECONDS_KEY, DEFAULT_KILL_WINDOW_SECONDS);
 		root.addProperty(ENDERCHEST_LOCK_KEY, DEFAULT_ENDERCHEST_LOCK);
+		root.addProperty(GLOWING_CONTAINERS_KEY, DEFAULT_GLOWING_CONTAINERS);
 
 		try {
 			Path parent = path.getParent();
@@ -250,11 +280,13 @@ public final class BeheadedConfig {
 				Files.createDirectories(parent);
 			}
 			Files.writeString(path, GSON.toJson(root) + System.lineSeparator(), StandardCharsets.UTF_8);
-			Beheaded.LOGGER.info("Created default config {} with drop_mode '{}', allowed_items=[], kill_window_seconds={} and enderchest_lock={}",
-					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK);
+			Beheaded.LOGGER.info("Created default config {} with drop_mode '{}', allowed_items=[], kill_window_seconds={}, enderchest_lock={} and glowing_containers={}",
+					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK,
+					DEFAULT_GLOWING_CONTAINERS);
 		} catch (IOException e) {
-			Beheaded.LOGGER.error("Failed to write default config {}; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={}, enderchest_lock={})",
-					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK, e);
+			Beheaded.LOGGER.error("Failed to write default config {}; using defaults (drop_mode '{}', allowed_items=[], kill_window_seconds={}, enderchest_lock={}, glowing_containers={})",
+					path, DropMode.EVERY_KILL.configValue(), DEFAULT_KILL_WINDOW_SECONDS, DEFAULT_ENDERCHEST_LOCK,
+					DEFAULT_GLOWING_CONTAINERS, e);
 		}
 	}
 }
