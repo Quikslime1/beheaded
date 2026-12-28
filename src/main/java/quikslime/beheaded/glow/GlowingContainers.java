@@ -16,7 +16,6 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.RandomizableContainer;
@@ -25,6 +24,8 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.monster.Shulker;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
@@ -33,16 +34,17 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jspecify.annotations.Nullable;
 
 import quikslime.beheaded.config.BeheadedConfig;
 import quikslime.beheaded.drop.ModHeadDetector;
 
 public final class GlowingContainers {
-	private static final String MARKER_NAME_TEXT = "beheaded:glow_marker";
 	private static final String MARKER_TAG = "beheaded:glow_marker";
-	private static final Component MARKER_NAME = Component.literal(MARKER_NAME_TEXT);
-	private static final float MARKER_SCALE = 0.98F;
+	private static final double MARKER_SAFETY_MARGIN = 0.01;
 	private static final int FULL_RECONCILE_INTERVAL_TICKS = 20;
 
 	// All hooks run on the server thread; level state is removed again on world unload.
@@ -71,17 +73,9 @@ public final class GlowingContainers {
 		queueEvaluation(level, pos);
 	}
 
-	// Used by mixins for both interaction checks and marker tick freezing.
+	// Used by mixins for server-side marker tick freezing.
 	public static boolean isMarkerEntity(Entity entity) {
-		if (!(entity instanceof Shulker)) {
-			return false;
-		}
-		Component customName = entity.getCustomName();
-		if (customName == null || !MARKER_NAME_TEXT.equals(customName.getString())) {
-			return false;
-		}
-		// Entity tags are saved but not synced, so clients can only check the synced custom name.
-		return entity.level().isClientSide() || entity.entityTags().contains(MARKER_TAG);
+		return entity instanceof Shulker && entity.entityTags().contains(MARKER_TAG);
 	}
 
 	private static void onBlockEntityLoad(BlockEntity blockEntity, ServerLevel level) {
@@ -216,19 +210,27 @@ public final class GlowingContainers {
 			}
 		}
 
+		Map<BlockPos, MarkerTarget> targetCache = new HashMap<>();
 		Map<BlockPos, Shulker> keptMarkers = new HashMap<>();
 		for (Shulker marker : ownedMarkers) {
 			BlockPos pos = marker.blockPosition();
-			if (!state.desired.contains(pos) || !isMarkerAtAnchor(marker, pos)) {
+			if (!state.desired.contains(pos)) {
+				marker.discard();
+				continue;
+			}
+			MarkerTarget target = targetCache.computeIfAbsent(pos, ignored -> computeMarkerTarget(level, pos));
+			if (target == null) {
 				marker.discard();
 				continue;
 			}
 
 			Shulker existing = keptMarkers.get(pos);
 			if (existing == null) {
+				configureMarker(marker, target);
 				keptMarkers.put(pos, marker);
 			} else if (marker.getId() < existing.getId()) {
 				existing.discard();
+				configureMarker(marker, target);
 				keptMarkers.put(pos, marker);
 			} else {
 				marker.discard();
@@ -243,7 +245,11 @@ public final class GlowingContainers {
 				state.desired.remove(pos);
 				continue;
 			}
-			Shulker marker = spawnMarker(level, pos);
+			MarkerTarget target = targetCache.computeIfAbsent(pos, ignored -> computeMarkerTarget(level, pos));
+			if (target == null) {
+				continue;
+			}
+			Shulker marker = spawnMarker(level, pos, target);
 			if (marker != null) {
 				keptMarkers.put(pos, marker);
 			}
@@ -320,28 +326,13 @@ public final class GlowingContainers {
 		return partnerPos.immutable();
 	}
 
-	private static @Nullable Shulker spawnMarker(ServerLevel level, BlockPos pos) {
+	private static @Nullable Shulker spawnMarker(ServerLevel level, BlockPos pos, MarkerTarget target) {
 		Shulker marker = EntityTypes.SHULKER.create(level, EntitySpawnReason.COMMAND);
 		if (marker == null) {
 			return null;
 		}
 
-		marker.setPos(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
-		marker.setNoAi(true);
-		marker.setNoGravity(true);
-		marker.setSilent(true);
-		marker.setInvisible(true);
-		marker.setGlowingTag(true);
-		marker.setPermanentlyInvulnerable(true);
-		marker.setPersistenceRequired();
-		marker.setCustomName(MARKER_NAME);
-		marker.setCustomNameVisible(false);
-		marker.addTag(MARKER_TAG);
-		AttributeInstance scale = marker.getAttribute(Attributes.SCALE);
-		if (scale != null) {
-			scale.setBaseValue(MARKER_SCALE);
-		}
-
+		configureMarker(marker, target);
 		if (!level.addFreshEntity(marker)) {
 			marker.discard();
 			return null;
@@ -349,11 +340,69 @@ public final class GlowingContainers {
 		return marker;
 	}
 
-	private static boolean isMarkerAtAnchor(Shulker marker, BlockPos pos) {
-		return marker.blockPosition().equals(pos)
-				&& Math.abs(marker.getX() - (pos.getX() + 0.5)) < 1.0E-4
-				&& Math.abs(marker.getY() - pos.getY()) < 1.0E-4
-				&& Math.abs(marker.getZ() - (pos.getZ() + 0.5)) < 1.0E-4;
+	private static void configureMarker(Shulker marker, MarkerTarget target) {
+		marker.setNoAi(true);
+		marker.setNoGravity(true);
+		marker.setSilent(true);
+		marker.setGlowingTag(true);
+		marker.setPermanentlyInvulnerable(true);
+		marker.setPersistenceRequired();
+		if (marker.getCustomName() != null || marker.isCustomNameVisible()) {
+			marker.setCustomName(null);
+			marker.setCustomNameVisible(false);
+		}
+		marker.addTag(MARKER_TAG);
+		// Without an actual invisibility effect, the client resets the Invisible flag every tick.
+		marker.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, MobEffectInstance.INFINITE_DURATION, 0, false, false, false));
+		marker.setInvisible(true);
+		AttributeInstance scale = marker.getAttribute(Attributes.SCALE);
+		if (scale != null) {
+			scale.setBaseValue(target.scale());
+		}
+		marker.refreshDimensions();
+		marker.setPos(target.x(), target.y(), target.z());
+	}
+
+	// Finds a cube fully inside the block's outline shape so vanilla clients always hit the block first.
+	private static @Nullable MarkerTarget computeMarkerTarget(ServerLevel level, BlockPos pos) {
+		BlockState state = level.getBlockState(pos);
+		VoxelShape shape = state.getShape(level, pos);
+		if (shape.isEmpty()) {
+			return null;
+		}
+
+		AABB bestBox = null;
+		double bestSide = 0.0;
+		for (AABB box : shape.toAabbs()) {
+			double side = Math.min(box.getXsize(), Math.min(box.getYsize(), box.getZsize()));
+			if (side > bestSide) {
+				bestSide = side;
+				bestBox = box;
+			}
+		}
+		if (bestBox == null) {
+			return null;
+		}
+
+		double side = bestSide - 2.0 * MARKER_SAFETY_MARGIN;
+		if (side <= 0.0) {
+			side = bestSide * 0.5;
+		}
+		if (side <= 0.0) {
+			return null;
+		}
+
+		Vec3 center = bestBox.getCenter();
+		float scale = (float)side;
+		return new MarkerTarget(
+				pos.getX() + center.x,
+				pos.getY() + center.y - scale / 2.0,
+				pos.getZ() + center.z,
+				scale
+		);
+	}
+
+	private record MarkerTarget(double x, double y, double z, float scale) {
 	}
 
 	private static void removeOwnedMarkers(ServerLevel level) {
